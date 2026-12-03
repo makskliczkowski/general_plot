@@ -517,6 +517,20 @@ def test_caption_label_is_bold_and_indents_the_paragraph():
     plt.close(fig)
 
 
+def test_caption_stays_below_a_legend_outside_the_layout():
+    """A legend with set_in_layout(False) is not in the tight box, so the caption must clear it explicitly."""
+    fig, ax = Plotter.get_subplots(1, 1, sizex=4.0, sizey=3.0, constrained_layout=False)
+    ax.plot([0, 1], [0, 1], label="line")
+    legend  = ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.2), frameon=False)
+    legend.set_in_layout(False)
+    fig.canvas.draw()
+    bottom  = legend.get_window_extent(fig.canvas.get_renderer()).y0
+    note    = Plotter.caption(fig, "A caption under a legend.")
+    fig.canvas.draw()
+    assert note.get_window_extent(fig.canvas.get_renderer()).y1 < bottom
+    plt.close(fig)
+
+
 def test_caption_does_not_split_formulas():
     """A formula between dollars is one token, even when it holds spaces."""
     fig, ax = Plotter.get_subplots(1, 1, sizex=4.0, sizey=3.0, constrained_layout=False)

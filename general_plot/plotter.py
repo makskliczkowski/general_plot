@@ -555,8 +555,17 @@ class Plotter(ColorbarMixin, TickMixin):
 
         width_in, height_in = fig.get_size_inches()
         box                 = fig.get_tightbbox(renderer)                 # in inches
-        x0                  = box.x0 / width_in if left is None else left
-        x1                  = box.x1 / width_in if right is None else right
+        # A legend with ``set_in_layout(False)``, for example one that hangs below the panels, is not part of the tight box.
+        left_in, right_in, bottom_in = box.x0, box.x1, box.y0
+        for legend in [*fig.legends, *(ax.get_legend() for ax in fig.axes if ax.get_legend() is not None)]:
+            extent = legend.get_window_extent(renderer)
+            if not legend.get_visible() or extent.width <= 0 or extent.height <= 0:
+                continue
+            left_in   = min(left_in, extent.x0 / fig.dpi)
+            right_in  = max(right_in, extent.x1 / fig.dpi)
+            bottom_in = min(bottom_in, extent.y0 / fig.dpi)
+        x0 = left_in / width_in if left is None else left
+        x1 = right_in / width_in if right is None else right
         if x1 <= x0:
             probe.remove()
             raise ValueError(f"the caption needs a positive width, got left={x0:.3f} and right={x1:.3f} of the figure")
@@ -585,7 +594,7 @@ class Plotter(ColorbarMixin, TickMixin):
             return "\n".join(lines)
 
         body = "\n".join(wrapped(paragraph) for paragraph in text.split("\n"))
-        y    = (box.y0 - pad) / height_in
+        y    = (bottom_in - pad) / height_in
         note = fig.text(x0 + indent / fig.bbox.width, y, body, ha="left", va="top",
                         fontsize=fontsize, linespacing=linespacing, color=color, **kwargs)
         if label:
