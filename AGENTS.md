@@ -56,6 +56,18 @@ Plotter.save_fig("figures", "name", format=("png", "pdf"), fig=fig, log_ticks=Tr
 | `Plotter.plot_with_uncertainty(ax, x, y, error)` | Line with a shaded uncertainty. |
 | `Plotter.plot_fit(ax, funct, x, ...)` | Draw a fitted callable. |
 
+## Circuits and lattices
+
+| Function | Use |
+| --- | --- |
+| `Plotter.symmetric_norm(values, floor=1e-3)` | Linear scale about zero, set by the largest magnitude; keeps a finite scale for all-zero values. |
+| `Plotter.circuit_size(layers, n_sites)` | Width and height of a circuit in wire spacings, for `set_aspect("equal")`. |
+| `Plotter.circuit(ax, layers, n_sites, norm=..., cmap=...)` | One wire per site and one column per layer, a gate as a box on each of its sites; angles are written when the circuit is small. |
+| `Plotter.gates_on_lattice(ax, layers, positions, norm=..., bonds=..., period=...)` | The gates on their lattice: neutral bonds and sites, a coloured gate on each support, a ring on one site, an arc around the sites between the ends of a long gate, and a split bond at a periodic boundary. |
+
+Pass one `symmetric_norm` to `circuit` and to every `gates_on_lattice` call, and draw one colorbar from the returned `ScalarMappable`. The
+angle is in units of pi in both.
+
 ## Axes, ticks and formatters
 
 | Function | Use |
@@ -80,7 +92,7 @@ Plotter.save_fig("figures", "name", format=("png", "pdf"), fig=fig, log_ticks=Tr
 | `Plotter.set_legend_custom(ax, conditions, ...)` | Legend filtered by label predicates. |
 | `Plotter.figure_legend(fig, axes, ...)` | One figure legend collected from several axes; drops duplicate labels. |
 | `Plotter.letter(ax, index, text)`, `Plotter.label_panels(axes)` | Panel letters `(a)`, `(b)`, ... |
-| `Plotter.caption(fig, text, label=..., pad=...)` | Paper caption under the figure, wrapped to the content width, with a bold label and a hanging indent. |
+| `Plotter.caption(fig, text, label=..., pad=...)` | Paper caption under the figure, wrapped to the content width, with a bold inline label and the legend font size by default. |
 | `Plotter.set_annotate`, `Plotter.callout`, `Plotter.set_arrow` | Text, callouts and arrows. |
 | `Plotter.highlight_box`, `Plotter.highlight_circle` | Highlight regions. |
 | `Plotter.set_transparency(ax, alpha)` | Fade a panel. |

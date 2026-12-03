@@ -17,6 +17,7 @@ Available Help Topics:
   - 'grid'          : GridSpec-based complex layouts (make_grid, GridBuilder)
   - 'legend'        : Clean, customizable figure and axis legends
   - 'annotate'      : Panel lettering ((a), (b)), captions, callouts, highlight boxes/circles
+  - 'circuit'       : Gate circuits and their gates on a lattice, with one shared angle scale
   - 'plotters'      : Configuration dataclasses (PlotStyle, FigureConfig, etc.)
   - 'helpers'       : Data, fitting and array helpers (mask_below, thin, Fitter)
   - 'save'          : Exporting publication figures and numeric artifacts (PlotterSave)
@@ -164,6 +165,17 @@ Annotations & Visual Accents
 - Plotter.set_arrow(ax, start=(x0, y0), end=(x1, y1), ...)
 - Plotter.highlight_box(ax, x_range=(x1, x2), y_range=(y1, y2), alpha=0.2)
 - Plotter.highlight_circle(ax, center=(x, y), radius=r, alpha=0.2)
+""",
+    "circuit": """
+Circuits and Lattices
+---------------------
+- Plotter.symmetric_norm(values, floor=1e-3)  (linear scale about zero, from the largest magnitude)
+- Plotter.circuit_size(layers, n_sites, annotate=None)  (width and height for set_aspect('equal'))
+- Plotter.circuit(ax, layers, n_sites, norm=..., cmap='RdBu_r', annotate=None, layer_labels=None, site_labels=True)
+  layers: sequence of (supports, angles); supports shaped (n_gates, k) and angles in radians.
+- Plotter.gates_on_lattice(ax, layers, positions, norm=..., bonds=..., period=..., annotate=False, site_labels=True)
+  A long gate bows around the sites between its ends; a periodic bond leaves the cell on both sides.
+Pass the same norm to both calls and draw one colorbar from the returned ScalarMappable.
 """,
     "plotters": """
 Plotters & Configuration Dataclasses

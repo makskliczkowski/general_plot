@@ -506,14 +506,23 @@ def test_caption_wraps_to_the_content_width_below_the_panels():
     plt.close(fig)
 
 
-def test_caption_label_is_bold_and_indents_the_paragraph():
-    """A label is bold at the left edge; the paragraph starts after it, so wrapped lines hang under the text."""
+def test_caption_uses_the_legend_font_size_by_default():
+    """The caption matches the small text of the figure: its default size is the legend size, not the body size."""
+    configure_style("publication")
+    fig, ax = Plotter.get_subplots(1, 1, sizex=4.0, sizey=3.0)
+    ax.plot([0, 1], [0, 1])
+    note    = Plotter.caption(fig, "A caption.")
+    assert note.get_fontsize() == plt.rcParams["legend.fontsize"]
+    plt.close(fig)
+
+
+def test_caption_label_is_bold_and_inside_the_paragraph():
+    """The label is the first token of the caption text artist, in bold, not a separate text beside the paragraph."""
     fig, ax = Plotter.get_subplots(1, 1, sizex=4.0, sizey=3.0, constrained_layout=False)
     ax.plot([0, 1], [0, 1])
-    note    = Plotter.caption(fig, "One long paragraph that wraps. " * 12, label="Figure 1.")
-    label   = [text for text in fig.texts if text.get_text() == "Figure 1."]
-    assert len(label) == 1 and label[0].get_fontweight() == "bold"
-    assert note.get_position()[0] > label[0].get_position()[0]
+    note    = Plotter.caption(fig, "One long paragraph that wraps. " * 12, label="Fig. 1.")
+    assert note.get_text().startswith(r"$\mathbf{Fig.\ 1.}$")
+    assert len(fig.texts) == 1
     plt.close(fig)
 
 
@@ -538,3 +547,78 @@ def test_caption_does_not_split_formulas():
     note    = Plotter.caption(fig, r"$E = m c^2$ and text. " * 30)
     assert all("$E = m c^2$" in line for line in note.get_text().split("\n"))
     plt.close(fig)
+
+
+def test_symmetric_norm_is_symmetric_about_zero_and_keeps_a_floor():
+    """The scale is set by the largest magnitude, and an all-zero set keeps a finite range around zero."""
+    norm = Plotter.symmetric_norm([0.2, -0.5])
+    assert norm.vmin == pytest.approx(-0.5)
+    assert norm.vmax == pytest.approx(0.5)
+    flat = Plotter.symmetric_norm(np.zeros(3))
+    assert flat.vmin < 0.0 < flat.vmax
+
+
+def test_gate_columns_keep_crossing_spans_apart():
+    """Gates whose spans meet take different columns; disjoint gates share one."""
+    supports = np.array([[0, 2], [1, 3], [4, 5]])
+    columns  = Plotter._gate_columns(supports)
+    assert list(columns) == [0, 1, 0]
+    adjacent = np.array([[0, 1], [2, 3], [1, 2]])
+    assert list(Plotter._gate_columns(adjacent)) == [0, 0, 1]
+
+
+def test_circuit_annotation_adapts_to_the_size():
+    """Angles are annotated only in a small circuit, on few sites."""
+    def layer(count):
+        return [(np.column_stack([np.arange(count), np.arange(count) + 1]), np.zeros(count))]
+
+    assert Plotter._circuit_annotation(layer(8), n_sites=10)
+    assert not Plotter._circuit_annotation(layer(9), n_sites=10)
+    assert not Plotter._circuit_annotation(layer(4), n_sites=15)
+
+
+def test_gates_on_lattice_splits_a_periodic_bond():
+    """A bond that closes a periodic direction leaves the cell on both sides instead of crossing it."""
+    positions = np.array([[x, y] for y in range(4) for x in range(4)], dtype=float)
+    bonds     = np.array([[0, 1], [0, 4]])
+    fig, ax   = Plotter.get_subplots(1, 1, sizex=3.0, sizey=3.0, single_if_1=True)
+    Plotter.gates_on_lattice(ax, [(np.array([[3, 0]]), np.array([0.5]))], positions,
+                             norm=Plotter.symmetric_norm([0.5]), bonds=bonds, period=[4.0, 4.0])
+    ends = [line.get_xdata() for line in ax.lines if isinstance(line.get_color(), tuple)]
+    assert len(ends) == 2
+    assert any(max(piece) > 3.0 for piece in ends)
+    assert any(min(piece) < 0.0 for piece in ends)
+    low, high = ax.get_xlim()
+    assert low < 0.0 and high > 3.0
+    plt.close(fig)
+
+
+def test_gates_on_lattice_arcs_a_long_gate_around_the_sites_between():
+    """A gate on two distant sites bows away from the lattice instead of passing over the sites between them."""
+    positions = np.array([[0.0, 0.0], [1.0, 0.0], [2.0, 0.0], [3.0, 0.0]])
+    bonds     = np.array([[0, 1], [1, 2], [2, 3]])
+    fig, ax   = Plotter.get_subplots(1, 1, sizex=3.0, sizey=2.0, single_if_1=True)
+    Plotter.gates_on_lattice(ax, [(np.array([[0, 3]]), np.array([0.5]))], positions,
+                             norm=Plotter.symmetric_norm([0.5]), bonds=bonds)
+    path = max((line for line in ax.lines if isinstance(line.get_color(), tuple)), key=lambda line: len(line.get_xdata()))
+    assert len(path.get_xdata()) > 2
+    assert np.max(np.abs(path.get_ydata())) > 0.2
+    plt.close(fig)
+
+
+def test_gates_on_lattice_keeps_a_single_site_gate_in_the_limits():
+    """A ring on one site is drawn and its position sets the limits even when it stands apart."""
+    positions = np.array([[0.0, 0.0], [1.0, 0.0], [5.0, 5.0]])
+    fig, ax   = Plotter.get_subplots(1, 1, sizex=3.0, sizey=3.0, single_if_1=True)
+    Plotter.gates_on_lattice(ax, [(np.array([[2]]), np.array([0.5]))], positions,
+                             norm=Plotter.symmetric_norm([0.5]))
+    assert list(ax.get_xlim())[1] > 5.0
+    assert len(ax.collections) >= 2
+    plt.close(fig)
+
+
+def test_angle_text_never_writes_a_signed_zero():
+    """A tiny or zero angle is written with no sign, at the precision asked for."""
+    assert Plotter._angle_text(-0.0001) == "0.00"
+    assert Plotter._angle_text(0.0, 3) == "0.000"
+    assert Plotter._angle_text(-0.25) == "-0.25"

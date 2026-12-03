@@ -531,9 +531,10 @@ class Plotter(ColorbarMixin, TickMixin):
         ``bbox_inches='tight'`` so that the caption joins the page.
 
         Lines break at the drawn width of the text. A formula between ``$`` signs is one token and never splits. An
-        explicit ``\n`` starts a new paragraph. ``label`` is written in bold at the left edge with the paragraph indented
-        by its width, as ``Figure 1.`` or ``(a)``; the wrapped lines keep that indent. ``left`` and ``right`` override the
-        horizontal span as figure fractions. ``fontsize`` defaults to ``rcParams['font.size']`` and ``kwargs`` go to
+        explicit ``\n`` starts a new paragraph. ``label`` is the first token of the paragraph, in bold, as ``Fig. 1.``
+        or ``(a)``; the whole caption is one text artist, so the label cannot be laid out apart from the text. ``left``
+        and ``right`` override the horizontal span as figure fractions. ``fontsize`` defaults to
+        ``rcParams['legend.fontsize']``, so the caption matches the other small text of the figure, and ``kwargs`` go to
         ``fig.text``.
 
         Returns the text artist of the paragraph.
@@ -542,6 +543,9 @@ class Plotter(ColorbarMixin, TickMixin):
         --------
         ``Plotter.caption(fig, 'Energy per site vs step. ...', label='Figure 1.')``
         """
+        if fontsize is None:
+            fontsize = mpl.rcParams["legend.fontsize"]
+
         fig.canvas.draw()
         renderer = fig.canvas.get_renderer()
 
@@ -570,16 +574,10 @@ class Plotter(ColorbarMixin, TickMixin):
             probe.remove()
             raise ValueError(f"the caption needs a positive width, got left={x0:.3f} and right={x1:.3f} of the figure")
 
-        # The label takes the first slot of the first line. Every line of the paragraph starts after it.
-        indent = 0.0
-        if label:
-            probe.set_fontweight("bold")
-            indent = drawn_width(label)
-            probe.set_fontweight("normal")
-            indent += drawn_width(" ")
-            
-        # The available width for the paragraph is the tight width of the figure minus the indent, but at least 1 pixel.
-        available = max((x1 - x0) * fig.bbox.width - indent, 1.0)
+        available = max((x1 - x0) * fig.bbox.width, 1.0)
+        # The label is the first token of the paragraph, so the caption is one text artist and not a label beside a text block.
+        label_math = label.replace(" ", r"\ ") if label else ""
+        prefix     = rf"$\mathbf{{{label_math}}}$" if label_math else ""
 
         def wrapped(paragraph):
             lines, line = [], ""
@@ -593,12 +591,9 @@ class Plotter(ColorbarMixin, TickMixin):
             lines.append(line)
             return "\n".join(lines)
 
-        body = "\n".join(wrapped(paragraph) for paragraph in text.split("\n"))
+        body = "\n".join(wrapped(f"{prefix} {paragraph}".strip()) for paragraph in text.split("\n"))
         y    = (bottom_in - pad) / height_in
-        note = fig.text(x0 + indent / fig.bbox.width, y, body, ha="left", va="top",
-                        fontsize=fontsize, linespacing=linespacing, color=color, **kwargs)
-        if label:
-            fig.text(x0, y, label, ha="left", va="top", fontsize=fontsize, color=color, **{**kwargs, "fontweight": "bold"})
+        note = fig.text(x0, y, body, ha="left", va="top", fontsize=fontsize, linespacing=linespacing, color=color, **kwargs)
         probe.remove()
         return note
 
@@ -1845,6 +1840,354 @@ class Plotter(ColorbarMixin, TickMixin):
             tri.set_mask(np.asarray(mask, dtype=bool))
         return ax.tripcolor(tri, vals, shading=shading, **kwargs)
 
+    #################### C I R C U I T S ####################
+
+    @staticmethod
+    def symmetric_norm(values, *, floor: float = 1.0e-3) -> mpl.colors.Normalize:
+        """Linear normalization symmetric about zero, for a signed quantity such as a rotation angle.
+
+        Parameters
+        ----------
+        values : array-like
+            The signed values. The limit is the largest magnitude present, so zero sits at the centre of the colormap.
+        floor : float, default=1e-3
+            Smallest limit. An all-zero set keeps a finite, symmetric scale and draws as the neutral colour.
+
+        Returns
+        -------
+        matplotlib.colors.Normalize
+            With ``vmin = -limit`` and ``vmax = limit``.
+        """
+        values = np.asarray(values, dtype=float)
+        limit  = float(np.max(np.abs(values))) if values.size else 0.0
+        limit  = max(limit, float(floor))
+        return mpl.colors.Normalize(-limit, limit)
+
+    @staticmethod
+    def _gate_arrays(layers):
+        """Normalize a sequence of ``(supports, angles)`` pairs to integer supports of shape ``(n_gates, k)`` and float angles."""
+        arrays = []
+        for supports, angles in layers:
+            angles   = np.asarray(angles, dtype=float).ravel()
+            supports = np.asarray(supports, dtype=np.int64)
+            if angles.size:
+                supports = supports.reshape(angles.size, -1)
+            arrays.append((supports, angles))
+        return arrays
+
+    @staticmethod
+    def _circuit_annotation(layers, maximum: int = 8, n_sites: int | None = None) -> bool:
+        """Whether the angles of ``layers`` are written beside their gates: at most ``maximum`` gates, and at most 14 sites if given."""
+        count = sum(int(angles.size) for _, angles in Plotter._gate_arrays(layers))
+        return count <= maximum and (n_sites is None or n_sites <= 14)
+
+    @staticmethod
+    def _gate_columns(supports: np.ndarray) -> np.ndarray:
+        """Column of every gate of a layer: the first column whose earlier gate spans do not cross its own span.
+
+        A gate occupies the closed interval from its first to its last site, so two gates share a column only when those intervals do not
+        meet. Gates on nonadjacent sites therefore stay apart and their bands never overlap.
+        """
+        low, high = supports.min(axis=1), supports.max(axis=1)
+        columns   = np.zeros(len(low), dtype=np.int64)
+        taken: list[list[tuple[int, int]]] = []
+        for gate in np.lexsort((high, low)):
+            for index, spans in enumerate(taken):
+                if all(high[gate] < first or low[gate] > last for first, last in spans):
+                    spans.append((int(low[gate]), int(high[gate])))
+                    columns[gate] = index
+                    break
+            else:
+                columns[gate] = len(taken)
+                taken.append([(int(low[gate]), int(high[gate]))])
+        return columns
+
+    @staticmethod
+    def circuit_size(layers, n_sites: int, *, annotate=None) -> tuple[float, float]:
+        """Width and height of a circuit in units of the distance between two wires.
+
+        Parameters
+        ----------
+        layers : sequence of (supports, angles)
+            The layers, the first applied first to a ket.
+        n_sites : int
+            Number of wires.
+        annotate : bool, optional
+            Whether the angle is written beside every gate. ``None`` writes it when the circuit holds at most 8 gates.
+
+        Returns
+        -------
+        (float, float)
+            Width and height for ``Axes.set_aspect("equal")``.
+        """
+        layers   = Plotter._gate_arrays(layers)
+        annotate = Plotter._circuit_annotation(layers, n_sites=n_sites) if annotate is None else bool(annotate)
+        pitch    = 1.45 if annotate else 1.05
+        columns  = sum(int(Plotter._gate_columns(supports).max()) + 1 if angles.size else 1 for supports, angles in layers)
+        return max(columns - 1, 0) * pitch + (1.9 if annotate else 1.3), n_sites + 0.6
+
+    @staticmethod
+    def circuit(ax, layers, n_sites: int, *, norm=None, cmap: str = "RdBu_r", annotate=None,
+                layer_labels=None, site_labels: bool = True, max_annotation: int = 8):
+        """Draw a sequence of rotation layers as a circuit: one wire per site, time from left to right.
+
+        A gate is a box on every site of its support, joined by a pale band, in the colour of its angle. The gates of one layer act on
+        disjoint sites, but their bands can cross the wires of other gates, so a layer takes as many columns as its gates need to stay
+        apart. The horizontal axis numbers the layers and the vertical axis the sites.
+
+        Parameters
+        ----------
+        ax : matplotlib.axes.Axes
+            The panel. Its limits, ticks, aspect and frame are set here.
+        layers : sequence of (supports, angles)
+            The layers, the first applied first to a ket. ``supports`` has shape ``(n_gates, k)``, one gate per row, and ``angles`` one
+            value per gate, in radians.
+        n_sites : int
+            Number of wires.
+        norm : matplotlib.colors.Normalize, optional
+            Colour scale of ``angle / pi``. ``None`` takes ``symmetric_norm`` of the angles of ``layers``.
+        cmap : str, default="RdBu_r"
+            Diverging colormap; zero is the neutral colour.
+        annotate : bool, optional
+            Write ``angle / pi`` beside every gate. ``None`` writes it when the circuit holds at most ``max_annotation`` gates.
+        layer_labels : sequence of str, optional
+            Tick label of every layer. Default: ``1, 2, ...``.
+        site_labels : bool, default=True
+            Write the site number on the vertical axis.
+        max_annotation : int, default=8
+            Largest circuit, in gates, that is annotated by default.
+
+        Returns
+        -------
+        matplotlib.cm.ScalarMappable
+            The colour scale, in units of pi.
+        """
+        from matplotlib.patches import FancyBboxPatch, Rectangle
+
+        layers     = Plotter._gate_arrays(layers)
+        annotate   = Plotter._circuit_annotation(layers, max_annotation, n_sites) if annotate is None else bool(annotate)
+        pitch      = 1.45 if annotate else 1.05
+        box        = 0.55
+        edge       = "0.25"
+        label_size = Plotter._rc_size("legend.fontsize")
+        values     = np.concatenate([angles / np.pi for _, angles in layers]) if any(a.size for _, a in layers) else np.zeros(0)
+        norm       = Plotter.symmetric_norm(values) if norm is None else norm
+        scale      = mpl.cm.ScalarMappable(norm=norm, cmap=cmap)
+        decimals   = 2 if values.size == 0 or np.max(np.abs(values)) >= 0.01 else 3
+
+        width, _ = Plotter.circuit_size(layers, n_sites, annotate=annotate)
+        left     = -0.85
+        ax.hlines(np.arange(n_sites), left, left + width, color="0.75", lw=0.6, zorder=0)
+        start, centers = 0.0, []
+        for index, (supports, angles) in enumerate(layers):
+            columns = Plotter._gate_columns(supports) if angles.size else np.zeros(0, dtype=np.int64)
+            n_cols  = int(columns.max()) + 1 if columns.size else 1
+            for support, angle, column in zip(supports, angles, columns, strict=True):
+                x         = start + float(column) * pitch
+                color     = scale.to_rgba(angle / np.pi)
+                low, high = int(support.min()), int(support.max())
+                if high > low:
+                    ax.add_patch(FancyBboxPatch((x - box / 2.0, low - box / 2.0), box, high - low + box,
+                                                boxstyle="round,pad=0.04,rounding_size=0.10", facecolor=(*color[:3], 0.30),
+                                                edgecolor=edge, lw=0.5, zorder=2))
+                for site in support:
+                    ax.add_patch(Rectangle((x - box / 2.0, site - box / 2.0), box, box, facecolor=color, edgecolor=edge, lw=0.6, zorder=3))
+                if annotate:
+                    ax.annotate(Plotter._angle_text(angle / np.pi, decimals), (x + box / 2.0, (low + high) / 2.0), xytext=(3, 0),
+                                textcoords="offset points", ha="left", va="center", fontsize=label_size, color="0.15", zorder=4,
+                                bbox=dict(facecolor="white", edgecolor="none", pad=0.1))
+            if index:
+                ax.axvline(start - pitch / 2.0, color="0.85", lw=0.6, ls=(0, (1, 2)), zorder=1)
+            centers.append(start + (n_cols - 1) * pitch / 2.0)
+            start  += n_cols * pitch
+        ax.set_xlim(left, left + width)
+        ax.set_ylim(n_sites - 0.35, -0.65)
+        ax.set_aspect("equal")
+        ax.set_xticks(centers)
+        ax.set_xticklabels(layer_labels if layer_labels is not None else [str(index + 1) for index in range(len(layers))])
+        ax.set_yticks(np.arange(n_sites) if site_labels else [])
+        ax.tick_params(axis="both", which="both", length=0, labelsize=label_size)
+        ax.minorticks_off()
+        for side in ax.spines.values():
+            side.set_visible(False)
+        return scale
+
+    @staticmethod
+    def _lattice_segments(first, second, period):
+        """Pieces of a bond from ``first`` to ``second``: one straight line, or two halves that leave the cell when it wraps."""
+        first, second = np.asarray(first, dtype=float), np.asarray(second, dtype=float)
+        step          = second - first
+        short         = step - np.where((period > 0) & (np.abs(step) > period / 2.0), np.sign(step) * period, 0.0)
+        if np.allclose(short, step):
+            return [(first, second)]
+        return [(first, first + short / 2.0), (second, second - short / 2.0)]
+
+    @staticmethod
+    def _lattice_distance(first, second, period) -> float:
+        """Length of the shortest bond from ``first`` to ``second``, the periodic image taken into account."""
+        step  = np.asarray(second, dtype=float) - np.asarray(first, dtype=float)
+        short = step - np.where((period > 0) & (np.abs(step) > period / 2.0), np.sign(step) * period, 0.0)
+        return float(np.hypot(*short))
+
+    @staticmethod
+    def _gate_arc(first, second, positions, avoid, bow: float = 0.22) -> np.ndarray:
+        """Points of an arc from ``first`` to ``second`` that bows away from the nearest site not on the gate.
+
+        A gate on two distant sites would otherwise pass over the sites between them, so the arc keeps the sites of the lattice clear.
+        """
+        start, end = np.asarray(first, dtype=float), np.asarray(second, dtype=float)
+        step       = end - start
+        length     = float(np.hypot(*step))
+        normal     = np.array([-step[1], step[0]]) / length
+        middle     = (start + end) / 2.0
+        control    = middle
+        if avoid.size:
+            best = -np.inf
+            for sign in (1.0, -1.0):
+                candidate = middle + sign * bow * length * normal
+                clear     = float(np.min(np.hypot(*(np.asarray(positions)[avoid] - candidate).T)))
+                if clear > best:
+                    best, control = clear, candidate
+        else:
+            control = middle + bow * length * normal
+        weight = np.linspace(0.0, 1.0, 33)[:, None]
+        return (1.0 - weight) ** 2 * start + 2.0 * (1.0 - weight) * weight * control + weight**2 * end
+
+    @staticmethod
+    def _angle_text(value, decimals: int = 2) -> str:
+        """A rotation angle in units of pi with its sign, and never a signed zero."""
+        if abs(value) < 0.5 * 10.0**-decimals:
+            return f"{0.0:.{decimals}f}"
+        return f"{value:+.{decimals}f}"
+
+    @staticmethod
+    def _bond_scale(positions, bonds, period):
+        """Length of the shortest lattice bond, which sets which gates are short enough to draw straight."""
+        if bonds is not None:
+            lengths = [Plotter._lattice_distance(positions[first], positions[second], period)
+                       for first, second in np.asarray(bonds, dtype=np.int64).reshape(-1, 2)]
+        else:
+            lengths = [Plotter._lattice_distance(positions[first], positions[second], period)
+                       for first in range(len(positions)) for second in range(first + 1, len(positions))]
+        return min(lengths) if lengths else None
+
+    @staticmethod
+    def _gate_pieces(first, second, positions, period, typical, support):
+        """Pieces of the path of a gate from ``first`` to ``second``.
+
+        A short gate is a straight line or two halves at a periodic boundary. A gate much longer than a bond bows around the sites
+        between its ends, so it never passes over them.
+        """
+        pieces = Plotter._lattice_segments(positions[first], positions[second], period)
+        length = Plotter._lattice_distance(positions[first], positions[second], period)
+        if len(pieces) == 1 and typical and length > 1.6 * typical:
+            avoid = np.setdiff1d(np.arange(len(positions)), support)
+            return [Plotter._gate_arc(positions[first], positions[second], positions, avoid)]
+        return pieces
+
+    @staticmethod
+    def lattice_limits(layers, positions, *, bonds=None, period=None, margin: float = 0.06):
+        """The x and y limits that hold every site and every gate of ``layers``, for one shared frame across panels."""
+        positions = np.asarray(positions, dtype=float)
+        period    = np.zeros(2) if period is None else np.asarray(period, dtype=float)
+        typical   = Plotter._bond_scale(positions, bonds, period)
+        points    = [positions]
+        for supports, _ in Plotter._gate_arrays(layers):
+            for support in supports:
+                for first, second in zip(support[:-1], support[1:], strict=True):
+                    points.extend(Plotter._gate_pieces(first, second, positions, period, typical, support))
+        corners   = np.concatenate([np.atleast_2d(point) for point in points])
+        low, high = corners.min(axis=0), corners.max(axis=0)
+        span      = max(float(np.max(high - low)), 1.0)
+        return (low[0] - margin * span, high[0] + margin * span), (low[1] - margin * span, high[1] + margin * span)
+
+    @staticmethod
+    def gates_on_lattice(ax, layers, positions, *, norm, cmap: str = "RdBu_r", bonds=None, period=None,
+                         annotate: bool = False, site_labels: bool = True, lw: float = 3.2, halo: float = None,
+                         bond_color: str = "0.85", site_color: str = "0.25", site_size: float = 14.0, limits=None):
+        """Draw the gates of one or more layers on their lattice.
+
+        The bonds of the lattice are thin neutral lines, the sites are small neutral markers, and a gate is a thick line in the colour of
+        its angle from the first site of its support to the last. A gate on one site is a ring. A gate much longer than a bond bows
+        around the sites between its ends. A bond that closes a periodic direction leaves the cell on one side and returns on the other,
+        so the drawing never joins two sites across the whole lattice.
+
+        Parameters
+        ----------
+        ax : matplotlib.axes.Axes
+            The panel. Its aspect, limits and frame are set here.
+        layers : sequence of (supports, angles)
+            The gates to draw, for example one layer per call. ``supports`` has shape ``(n_gates, k)`` and ``angles`` one value per gate.
+        positions : numpy.ndarray
+            Cartesian coordinates of the sites, shape ``(n_sites, 2)``.
+        norm : matplotlib.colors.Normalize
+            Colour scale of ``angle / pi``. Pass the scale of ``circuit`` to keep one meaning of colour across the figure.
+        cmap : str, default="RdBu_r"
+            Diverging colormap; zero is the neutral colour.
+        bonds : array-like, optional
+            Pairs of sites, shape ``(n_bonds, 2)``, the connectivity of the lattice. ``None`` draws the sites alone.
+        period : sequence of float, optional
+            Period along each axis; zero leaves that direction open.
+        annotate : bool, default=False
+            Write ``angle / pi`` above every gate.
+        site_labels : bool, default=True
+            Write the number of every site.
+        lw, halo : float
+            Width of a gate and of the thin dark outline under it, which keeps a gate of zero angle visible. ``halo`` defaults to ``lw + 1.3``.
+        bond_color, site_color : str
+            Colour of the lattice bonds and of the site markers.
+        site_size : float
+            Area of a site marker in points squared.
+        limits : tuple, optional
+            ``(xlim, ylim)`` shared by the panels of a figure, for example from ``lattice_limits``. ``None`` fits the layers drawn here.
+
+        Returns
+        -------
+        matplotlib.cm.ScalarMappable
+            The colour scale, in units of pi.
+        """
+        positions  = np.asarray(positions, dtype=float)
+        period     = np.zeros(2) if period is None else np.asarray(period, dtype=float)
+        halo       = float(lw + 1.3) if halo is None else float(halo)
+        scale      = mpl.cm.ScalarMappable(norm=norm, cmap=cmap)
+        label_size = Plotter._rc_size("legend.fontsize")
+        arrays     = Plotter._gate_arrays(layers)
+        angles     = np.concatenate([a for _, a in arrays]) if any(a.size for _, a in arrays) else np.zeros(0)
+        decimals   = 2 if angles.size == 0 or np.max(np.abs(angles)) >= 0.01 * np.pi else 3
+        typical    = Plotter._bond_scale(positions, bonds, period)
+
+        if bonds is not None:
+            for first, second in np.asarray(bonds, dtype=np.int64).reshape(-1, 2):
+                for start, end in Plotter._lattice_segments(positions[first], positions[second], period):
+                    ax.plot([start[0], end[0]], [start[1], end[1]], color=bond_color, lw=0.7, solid_capstyle="round", zorder=0)
+        for supports, values in arrays:
+            for support, angle in zip(supports, values, strict=True):
+                color = scale.to_rgba(angle / np.pi)
+                if len(support) == 1:
+                    ax.scatter(*positions[support[0]], s=4.0 * site_size, facecolors="none", edgecolors=[color], linewidths=2.0, zorder=2)
+                    continue
+                for first, second in zip(support[:-1], support[1:], strict=True):
+                    pieces = [np.atleast_2d(piece) for piece in Plotter._gate_pieces(first, second, positions, period, typical, support)]
+                    for piece in pieces:
+                        ax.plot(piece[:, 0], piece[:, 1], color="0.25", lw=halo, solid_capstyle="round", zorder=1)
+                        ax.plot(piece[:, 0], piece[:, 1], color=color, lw=lw, solid_capstyle="round", zorder=2)
+                    if annotate and len(pieces) == 1:
+                        middle = pieces[0][len(pieces[0]) // 2]
+                        ax.annotate(Plotter._angle_text(angle / np.pi, decimals), middle, xytext=(0, 4), textcoords="offset points",
+                                    ha="center", va="bottom", fontsize=label_size, color="0.15", zorder=5,
+                                    bbox=dict(facecolor="white", edgecolor="none", pad=0.1))
+        ax.scatter(positions[:, 0], positions[:, 1], s=site_size, color=site_color, zorder=4)
+        if site_labels:
+            for site, (x, y) in enumerate(positions):
+                ax.annotate(str(site), (x, y), xytext=(3, 3), textcoords="offset points", fontsize=label_size, color="0.4", zorder=5,
+                            bbox=dict(facecolor="white", edgecolor="none", pad=0.15))
+        xlim, ylim = Plotter.lattice_limits(layers, positions, bonds=bonds, period=period) if limits is None else limits
+        ax.set_xlim(*xlim)
+        ax.set_ylim(*ylim)
+        ax.set_aspect("equal")
+        ax.set_axis_off()
+        return scale
+
     #################### P L O T S ####################
 
     @staticmethod
@@ -2644,7 +2987,7 @@ class Plotter(ColorbarMixin, TickMixin):
             `fontsize` - 1 when that is given (no lower floor).
         labelpad : float or dict, optional
             Padding between label and axis. None uses matplotlib auto-spacing. Can be {'x': val, 'y': val}.
-        title_pad : float, default=10.0
+        title_pad : float, default=8.0
             Vertical padding between title and plot area.
         
         **Label Positioning**
