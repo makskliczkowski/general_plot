@@ -488,3 +488,39 @@ def test_auto_scale_and_symlog_ticks():
     assert ax.get_yscale() == "symlog"
     assert list(ax.get_yticks()) == [-10, 0]
     plt.close(fig)
+
+
+def test_caption_wraps_to_the_content_width_below_the_panels():
+    """caption keeps a paragraph inside the content width, splits it, and places it below the figure."""
+    fig, tricks = Plotter.get_subplots(1, 2, sizex=5.0, sizey=3.0, constrained_layout=False)
+    tricks[0].plot([0, 1], [0, 1])
+    tricks[1].plot([0, 1], [1, 0])
+    fig.canvas.draw()
+    content     = fig.get_tightbbox(fig.canvas.get_renderer()).width * fig.dpi
+    note        = Plotter.caption(fig, "A sentence about the figure. " * 40)
+    fig.canvas.draw()
+    extent      = note.get_window_extent(fig.canvas.get_renderer())
+    assert "\n" in note.get_text()
+    assert extent.width <= content + 1.0
+    assert note.get_position()[1] < 0.0
+    plt.close(fig)
+
+
+def test_caption_label_is_bold_and_indents_the_paragraph():
+    """A label is bold at the left edge; the paragraph starts after it, so wrapped lines hang under the text."""
+    fig, ax = Plotter.get_subplots(1, 1, sizex=4.0, sizey=3.0, constrained_layout=False)
+    ax.plot([0, 1], [0, 1])
+    note    = Plotter.caption(fig, "One long paragraph that wraps. " * 12, label="Figure 1.")
+    label   = [text for text in fig.texts if text.get_text() == "Figure 1."]
+    assert len(label) == 1 and label[0].get_fontweight() == "bold"
+    assert note.get_position()[0] > label[0].get_position()[0]
+    plt.close(fig)
+
+
+def test_caption_does_not_split_formulas():
+    """A formula between dollars is one token, even when it holds spaces."""
+    fig, ax = Plotter.get_subplots(1, 1, sizex=4.0, sizey=3.0, constrained_layout=False)
+    ax.plot([0, 1], [0, 1])
+    note    = Plotter.caption(fig, r"$E = m c^2$ and text. " * 30)
+    assert all("$E = m c^2$" in line for line in note.get_text().split("\n"))
+    plt.close(fig)

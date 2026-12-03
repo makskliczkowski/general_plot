@@ -16,7 +16,7 @@ Available Help Topics:
   - 'layout'        : Multi-panel subplot creation (get_subplots, AxesList)
   - 'grid'          : GridSpec-based complex layouts (make_grid, GridBuilder)
   - 'legend'        : Clean, customizable figure and axis legends
-  - 'annotate'      : Panel lettering ((a), (b)), callouts, highlight boxes/circles
+  - 'annotate'      : Panel lettering ((a), (b)), captions, callouts, highlight boxes/circles
   - 'plotters'      : Configuration dataclasses (PlotStyle, FigureConfig, etc.)
   - 'helpers'       : Data, fitting and array helpers (mask_below, thin, Fitter)
   - 'save'          : Exporting publication figures and numeric artifacts (PlotterSave)
@@ -159,6 +159,7 @@ Annotations & Visual Accents
 ----------------------------
 - Plotter.set_annotate_letter(ax, letter='(a)', loc='top_left')
 - Plotter.letter(ax, index, text='', ...), Plotter.label_panels(axes)
+- Plotter.caption(fig, text, label='Figure 1.', pad=0.15, ...)  (paper caption under the figure, wrapped to its content width)
 - Plotter.set_annotate(ax, text, xy=(x, y), ...)
 - Plotter.set_arrow(ax, start=(x0, y0), end=(x1, y1), ...)
 - Plotter.highlight_box(ax, x_range=(x1, x2), y_range=(y1, y2), alpha=0.2)

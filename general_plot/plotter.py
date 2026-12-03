@@ -3,6 +3,7 @@
 from __future__             import annotations
 
 import itertools
+import re
 import warnings
 import string
 from math                   import fsum
@@ -63,7 +64,7 @@ class Plotter(ColorbarMixin, TickMixin):
     ---------------
     **Plotting Methods**    : plot, scatter, tripcolor_field, semilogy, semilogx, loglog, errorbar, fill_between, band, histogram, density_2d, bar, pcolormesh
     **Axis Setup**          : set_ax_params, set_ticks, set_log_ticks, set_tickparams, setup_log_x, setup_log_y
-    **Annotations**         : set_annotate, set_annotate_letter, letter, label_panels, set_arrow
+    **Annotations**         : set_annotate, set_annotate_letter, letter, label_panels, caption, set_arrow
     **Colorbars**           : add_colorbar, get_colormap, get_norm, discrete_colormap
     **Layouts**             : get_subplots, get_grid, get_inset
     **Legends**             : set_legend, set_legend_custom, figure_legend
@@ -519,6 +520,78 @@ class Plotter(ColorbarMixin, TickMixin):
         title = fig.suptitle(text, **kwargs)
         fig.subplots_adjust(top=top)
         return title
+
+    @staticmethod
+    def caption(fig, text, *, label=None, pad=0.15, fontsize=None, linespacing=1.3, left=None, right=None, color=None, **kwargs):
+        r"""Write ``text`` as a caption under the figure, on the width of its content.
+
+        The paragraph starts at the left edge of the tight content box and is as wide as that box, so it lines up with the
+        tick labels and the panels. It is placed ``pad`` inches below the lowest drawn element, so a legend that hangs
+        below the panels stays above it. Call this last, after every panel, title and legend, and save with
+        ``bbox_inches='tight'`` so that the caption joins the page.
+
+        Lines break at the drawn width of the text. A formula between ``$`` signs is one token and never splits. An
+        explicit ``\n`` starts a new paragraph. ``label`` is written in bold at the left edge with the paragraph indented
+        by its width, as ``Figure 1.`` or ``(a)``; the wrapped lines keep that indent. ``left`` and ``right`` override the
+        horizontal span as figure fractions. ``fontsize`` defaults to ``rcParams['font.size']`` and ``kwargs`` go to
+        ``fig.text``.
+
+        Returns the text artist of the paragraph.
+
+        Examples
+        --------
+        ``Plotter.caption(fig, 'Energy per site vs step. ...', label='Figure 1.')``
+        """
+        fig.canvas.draw()
+        renderer = fig.canvas.get_renderer()
+
+        # A probe measures every candidate line in the drawing font. It is outside the layout and is removed before the return.
+        probe = fig.text(0.0, 0.0, "", fontsize=fontsize, color=color)
+        probe.set_in_layout(False)
+
+        def drawn_width(value):
+            probe.set_text(value)
+            return probe.get_window_extent(renderer).width
+
+        width_in, height_in = fig.get_size_inches()
+        box                 = fig.get_tightbbox(renderer)                 # in inches
+        x0                  = box.x0 / width_in if left is None else left
+        x1                  = box.x1 / width_in if right is None else right
+        if x1 <= x0:
+            probe.remove()
+            raise ValueError(f"the caption needs a positive width, got left={x0:.3f} and right={x1:.3f} of the figure")
+
+        # The label takes the first slot of the first line. Every line of the paragraph starts after it.
+        indent = 0.0
+        if label:
+            probe.set_fontweight("bold")
+            indent = drawn_width(label)
+            probe.set_fontweight("normal")
+            indent += drawn_width(" ")
+            
+        # The available width for the paragraph is the tight width of the figure minus the indent, but at least 1 pixel.
+        available = max((x1 - x0) * fig.bbox.width - indent, 1.0)
+
+        def wrapped(paragraph):
+            lines, line = [], ""
+            for token in re.findall(r"\$[^$]*\$|\S+", paragraph):
+                trial = f"{line} {token}".strip()
+                if line and drawn_width(trial) > available:
+                    lines.append(line)
+                    line = token
+                else:
+                    line = trial
+            lines.append(line)
+            return "\n".join(lines)
+
+        body = "\n".join(wrapped(paragraph) for paragraph in text.split("\n"))
+        y    = (box.y0 - pad) / height_in
+        note = fig.text(x0 + indent / fig.bbox.width, y, body, ha="left", va="top",
+                        fontsize=fontsize, linespacing=linespacing, color=color, **kwargs)
+        if label:
+            fig.text(x0, y, label, ha="left", va="top", fontsize=fontsize, color=color, **{**kwargs, "fontweight": "bold"})
+        probe.remove()
+        return note
 
     @staticmethod
     def mask_below(values, floor):

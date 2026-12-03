@@ -80,6 +80,7 @@ Plotter.save_fig("figures", "name", format=("png", "pdf"), fig=fig, log_ticks=Tr
 | `Plotter.set_legend_custom(ax, conditions, ...)` | Legend filtered by label predicates. |
 | `Plotter.figure_legend(fig, axes, ...)` | One figure legend collected from several axes; drops duplicate labels. |
 | `Plotter.letter(ax, index, text)`, `Plotter.label_panels(axes)` | Panel letters `(a)`, `(b)`, ... |
+| `Plotter.caption(fig, text, label=..., pad=...)` | Paper caption under the figure, wrapped to the content width, with a bold label and a hanging indent. |
 | `Plotter.set_annotate`, `Plotter.callout`, `Plotter.set_arrow` | Text, callouts and arrows. |
 | `Plotter.highlight_box`, `Plotter.highlight_circle` | Highlight regions. |
 | `Plotter.set_transparency(ax, alpha)` | Fade a panel. |
