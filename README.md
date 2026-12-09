@@ -53,6 +53,7 @@ The library is organized into dedicated functional modules under `general_plot`:
 | `general_plot.data_loader` | Result filtering with parameter tolerances via `filter_results` |
 | `general_plot.io` | Matrix printing and data serialization via `PlotterSave` |
 | `general_plot.help` | Terminal documentation and layout guidelines via `Plotter.help()` |
+| `general_plot.symbols` | Physics symbols by name: `tex("energy_ritz", of=("n_unique", "angles"))`, with `sub` and `sup` (any value, so `tex("energy", sub=k)` works in a loop), `avg` ($\langle x\rangle$), `mean` ($\overline{x}$), `per_site` and `dollar`; short aliases such as `tex("D")` (`ALIASES`); `SYMBOLS` and `MODELS` are plain dicts that a project extends |
 
 `AGENTS.md` lists the same API by task: figure construction, plotting primitives, axes, legends, colors, fitting and run data. Use it before writing a helper that already exists.
 
