@@ -540,6 +540,15 @@ def test_caption_stays_below_a_legend_outside_the_layout():
     plt.close(fig)
 
 
+def test_caption_letters_the_panel_texts_in_order():
+    """Each panel text follows the text with its letter from start on and a full stop, and the tail comes last."""
+    fig, ax = Plotter.get_subplots(1, 1, sizex=8.0, sizey=3.0, constrained_layout=False)
+    ax.plot([0, 1], [0, 1])
+    note    = Plotter.caption(fig, "Training.", panels=["Energy vs update", "Variance vs update."], start=1, tail="Shared settings.")
+    assert note.get_text() == "Training. (b) Energy vs update. (c) Variance vs update. Shared settings."
+    plt.close(fig)
+
+
 def test_caption_does_not_split_formulas():
     """A formula between dollars is one token, even when it holds spaces."""
     fig, ax = Plotter.get_subplots(1, 1, sizex=4.0, sizey=3.0, constrained_layout=False)

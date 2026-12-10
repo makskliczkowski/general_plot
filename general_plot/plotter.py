@@ -48,6 +48,11 @@ from .style                 import (
 
 
 
+def panel_letter(index: int) -> str:
+    """The letter of panel ``index`` as it is drawn on the panel and named in a caption: 0 gives "(a)"."""
+    return f"({chr(97 + index)})"
+
+
 class Plotter(ColorbarMixin, TickMixin):
     """
     Publication-quality plotting utilities for scientific computing.
@@ -522,8 +527,11 @@ class Plotter(ColorbarMixin, TickMixin):
         return title
 
     @staticmethod
-    def caption(fig, text, *, label=None, pad=0.15, fontsize=None, linespacing=1.3, left=None, right=None, color=None, **kwargs):
+    def caption(fig, text, *, panels=None, start=0, tail=None, label=None, pad=0.15, fontsize=None, linespacing=1.3, left=None, right=None, color=None, **kwargs):
         r"""Write ``text`` as a caption under the figure, on the width of its content.
+
+        ``panels`` holds one text per panel. Each follows ``text`` with its letter, "(a)", "(b)", ..., from ``start`` on
+        as in ``label_panels``, and ends with a full stop. ``tail`` follows the panel texts.
 
         The paragraph starts at the left edge of the tight content box and is as wide as that box, so it lines up with the
         tick labels and the panels. It is placed ``pad`` inches below the lowest drawn element, so a legend that hangs
@@ -542,7 +550,12 @@ class Plotter(ColorbarMixin, TickMixin):
         Examples
         --------
         ``Plotter.caption(fig, 'Energy per site vs step. ...', label='Figure 1.')``
+
+        ``Plotter.caption(fig, 'Training.', panels=['Energy vs update', 'Variance vs update'])`` gives
+        "Training. (a) Energy vs update. (b) Variance vs update."
         """
+        parts = [text, *(f"{panel_letter(start + index)} {panel}" + ("" if panel.endswith(".") else ".") for index, panel in enumerate(panels or []))]
+        text  = " ".join(part.strip() for part in (*parts, tail) if part)
         if fontsize is None:
             fontsize = mpl.rcParams["legend.fontsize"]
 
@@ -1470,7 +1483,7 @@ class Plotter(ColorbarMixin, TickMixin):
         >>> Plotter.set_annotate_letter(ax, 0, x=0.1, y=0.9, fontsize=14, addit=' Test', color='red')
         """
         ax = Plotter.ax(ax)
-        Plotter.set_annotate(ax, elem = f'({chr(97 + iter)})' + addit, x = x, y = y, color = color, fontweight = fontweight,
+        Plotter.set_annotate(ax, elem = panel_letter(iter) + addit, x = x, y = y, color = color, fontweight = fontweight,
                 fontsize = fontsize, cond = condition, xycoords = xycoords, zorder = zorder, boxaround = boxaround, **kwargs)
 
     @staticmethod
